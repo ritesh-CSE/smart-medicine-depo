@@ -1,0 +1,553 @@
+// Smart Medicine Availability & Emergency Locator - relational schema (MySQL 8)
+// Tables use snake_case names via @@map; columns use snake_case via @map.
+// CHECK constraints (non-negative stock, bed consistency) are added in the
+// initial migration SQL because Prisma does not model CHECK constraints.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────── Enums ───────────────────────────────
+
+enum Role {
+  USER
+  PHARMACY_OWNER
+  HOSPITAL_OPERATOR
+  BLOOD_BANK_OPERATOR
+  ADMIN
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum DosageForm {
+  TABLET
+  CAPSULE
+  SYRUP
+  SUSPENSION
+  INJECTION
+  INHALER
+  CREAM
+  DROPS
+  POWDER
+  SPRAY
+  OTHER
+}
+
+enum InventoryChangeType {
+  CREATED
+  RESTOCK
+  QUANTITY_ADJUSTMENT
+  PRICE_CHANGE
+  BATCH_UPDATE
+  MARKED_UNAVAILABLE
+  MARKED_AVAILABLE
+  VERIFIED
+}
+
+enum BloodGroup {
+  A_POS
+  A_NEG
+  B_POS
+  B_NEG
+  AB_POS
+  AB_NEG
+  O_POS
+  O_NEG
+}
+
+enum SearchType {
+  STANDARD
+  RARE
+}
+
+enum RiskLevel {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum RestockUrgency {
+  NONE
+  ROUTINE
+  SOON
+  IMMEDIATE
+}
+
+enum NotificationType {
+  STOCK_UPDATED
+  AVAILABILITY_CHANGED
+  SHORTAGE_RISK
+  APPROVAL_STATUS
+  RESTOCK_NEEDED
+  SYSTEM
+}
+
+// ─────────────────────────────── Users ───────────────────────────────
+
+model User {
+  id           Int       @id @default(autoincrement())
+  name         String    @db.VarChar(120)
+  email        String    @unique @db.VarChar(191)
+  passwordHash String    @map("password_hash") @db.VarChar(255)
+  phone        String?   @db.VarChar(20)
+  role         Role      @default(USER)
+  isActive     Boolean   @default(true) @map("is_active")
+  lastLoginAt  DateTime? @map("last_login_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  ownedPharmacies      Pharmacy[]              @relation("PharmacyOwner")
+  reviewedPharmacies   Pharmacy[]              @relation("PharmacyReviewer")
+  operatedHospitals    Hospital[]              @relation("HospitalOperator")
+  reviewedHospitals    Hospital[]              @relation("HospitalReviewer")
+  operatedBloodBanks   BloodBank[]             @relation("BloodBankOperator")
+  reviewedBloodBanks   BloodBank[]             @relation("BloodBankReviewer")
+  inventoryUpdates     PharmacyInventory[]     @relation("InventoryUpdatedBy")
+  inventoryHistory     InventoryHistory[]      @relation("InventoryChangedBy")
+  bloodUpdates         BloodInventory[]        @relation("BloodUpdatedBy")
+  bloodHistory         BloodInventoryHistory[] @relation("BloodChangedBy")
+  bedUpdates           HospitalBed[]           @relation("BedUpdatedBy")
+  bedHistory           HospitalBedHistory[]    @relation("BedChangedBy")
+  searchLogs           MedicineSearchLog[]
+  shortagePredictions  ShortagePrediction[]
+  favorites            Favorite[]
+  notifications        Notification[]
+  auditLogs            AuditLog[]
+
+  @@index([role])
+  @@map("users")
+}
+
+// ──────────────────────────── Facilities ─────────────────────────────
+
+model Pharmacy {
+  id               Int            @id @default(autoincrement())
+  ownerId          Int            @map("owner_id")
+  name             String         @db.VarChar(160)
+  licenseNumber    String         @unique @map("license_number") @db.VarChar(64)
+  address          String         @db.VarChar(255)
+  city             String         @db.VarChar(80)
+  state            String         @db.VarChar(80)
+  pincode          String         @db.VarChar(12)
+  latitude         Float
+  longitude        Float
+  phone            String         @db.VarChar(20)
+  email            String?        @db.VarChar(191)
+  openingHours     String?        @map("opening_hours") @db.VarChar(120)
+  is24x7           Boolean        @default(false) @map("is_24x7")
+  locationVerified Boolean        @default(false) @map("location_verified")
+  status           ApprovalStatus @default(PENDING)
+  rejectionReason  String?        @map("rejection_reason") @db.VarChar(255)
+  reviewedById     Int?           @map("reviewed_by_id")
+  reviewedAt       DateTime?      @map("reviewed_at")
+  isDemo           Boolean        @default(false) @map("is_demo")
+  createdAt        DateTime       @default(now()) @map("created_at")
+  updatedAt        DateTime       @updatedAt @map("updated_at")
+
+  owner          User                @relation("PharmacyOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  reviewedBy     User?               @relation("PharmacyReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  inventory      PharmacyInventory[]
+  inventoryLog   InventoryHistory[]
+  demandHistory  MedicineDemandHistory[]
+  predictions    ShortagePrediction[]
+  favorites      Favorite[]
+
+  @@index([status])
+  @@index([ownerId])
+  @@index([city])
+  @@index([latitude, longitude])
+  @@map("pharmacies")
+}
+
+model Hospital {
+  id                 Int            @id @default(autoincrement())
+  operatorId         Int            @map("operator_id")
+  name               String         @db.VarChar(160)
+  registrationNumber String         @unique @map("registration_number") @db.VarChar(64)
+  address            String         @db.VarChar(255)
+  city               String         @db.VarChar(80)
+  state              String         @db.VarChar(80)
+  pincode            String         @db.VarChar(12)
+  latitude           Float
+  longitude          Float
+  phone              String         @db.VarChar(20)
+  emergencyPhone     String?        @map("emergency_phone") @db.VarChar(20)
+  email              String?        @db.VarChar(191)
+  hasEmergencyDept   Boolean        @default(true) @map("has_emergency_dept")
+  locationVerified   Boolean        @default(false) @map("location_verified")
+  status             ApprovalStatus @default(PENDING)
+  rejectionReason    String?        @map("rejection_reason") @db.VarChar(255)
+  reviewedById       Int?           @map("reviewed_by_id")
+  reviewedAt         DateTime?      @map("reviewed_at")
+  isDemo             Boolean        @default(false) @map("is_demo")
+  createdAt          DateTime       @default(now()) @map("created_at")
+  updatedAt          DateTime       @updatedAt @map("updated_at")
+
+  operator   User          @relation("HospitalOperator", fields: [operatorId], references: [id], onDelete: Restrict)
+  reviewedBy User?         @relation("HospitalReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  beds       HospitalBed[]
+  bloodBanks BloodBank[]
+
+  @@index([status])
+  @@index([operatorId])
+  @@index([city])
+  @@index([latitude, longitude])
+  @@map("hospitals")
+}
+
+model BloodBank {
+  id               Int            @id @default(autoincrement())
+  operatorId       Int            @map("operator_id")
+  hospitalId       Int?           @map("hospital_id")
+  name             String         @db.VarChar(160)
+  licenseNumber    String         @unique @map("license_number") @db.VarChar(64)
+  address          String         @db.VarChar(255)
+  city             String         @db.VarChar(80)
+  state            String         @db.VarChar(80)
+  pincode          String         @db.VarChar(12)
+  latitude         Float
+  longitude        Float
+  phone            String         @db.VarChar(20)
+  email            String?        @db.VarChar(191)
+  is24x7           Boolean        @default(false) @map("is_24x7")
+  locationVerified Boolean        @default(false) @map("location_verified")
+  status           ApprovalStatus @default(PENDING)
+  rejectionReason  String?        @map("rejection_reason") @db.VarChar(255)
+  reviewedById     Int?           @map("reviewed_by_id")
+  reviewedAt       DateTime?      @map("reviewed_at")
+  isDemo           Boolean        @default(false) @map("is_demo")
+  createdAt        DateTime       @default(now()) @map("created_at")
+  updatedAt        DateTime       @updatedAt @map("updated_at")
+
+  operator   User             @relation("BloodBankOperator", fields: [operatorId], references: [id], onDelete: Restrict)
+  reviewedBy User?            @relation("BloodBankReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  hospital   Hospital?        @relation(fields: [hospitalId], references: [id], onDelete: SetNull)
+  inventory  BloodInventory[]
+
+  @@index([status])
+  @@index([operatorId])
+  @@index([city])
+  @@index([latitude, longitude])
+  @@map("blood_banks")
+}
+
+// ──────────────────────────── Medicines ──────────────────────────────
+
+model MedicineCategory {
+  id          Int        @id @default(autoincrement())
+  name        String     @unique @db.VarChar(80)
+  description String?    @db.VarChar(255)
+  createdAt   DateTime   @default(now()) @map("created_at")
+  updatedAt   DateTime   @updatedAt @map("updated_at")
+  medicines   Medicine[]
+
+  @@map("medicine_categories")
+}
+
+model Medicine {
+  id                   Int        @id @default(autoincrement())
+  name                 String     @db.VarChar(160)
+  genericName          String     @map("generic_name") @db.VarChar(160)
+  brandName            String     @map("brand_name") @db.VarChar(120)
+  categoryId           Int        @map("category_id")
+  dosageForm           DosageForm @map("dosage_form")
+  strength             String     @db.VarChar(60)
+  manufacturer         String     @db.VarChar(120)
+  requiresPrescription Boolean    @default(true) @map("requires_prescription")
+  description          String?    @db.Text
+  isRare               Boolean    @default(false) @map("is_rare")
+  isActive             Boolean    @default(true) @map("is_active")
+  createdAt            DateTime   @default(now()) @map("created_at")
+  updatedAt            DateTime   @updatedAt @map("updated_at")
+
+  category      MedicineCategory        @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  inventory     PharmacyInventory[]
+  inventoryLog  InventoryHistory[]
+  searchLogs    MedicineSearchLog[]
+  demandHistory MedicineDemandHistory[]
+  predictions   ShortagePrediction[]
+
+  @@unique([brandName, strength, dosageForm])
+  @@index([name])
+  @@index([genericName])
+  @@index([brandName])
+  @@index([categoryId])
+  @@index([isRare])
+  @@map("medicines")
+}
+
+model PharmacyInventory {
+  id                Int       @id @default(autoincrement())
+  pharmacyId        Int       @map("pharmacy_id")
+  medicineId        Int       @map("medicine_id")
+  quantity          Int       @default(0)
+  price             Decimal   @db.Decimal(10, 2)
+  batchNumber       String?   @map("batch_number") @db.VarChar(40)
+  expiryDate        DateTime? @map("expiry_date") @db.Date
+  isAvailable       Boolean   @default(true) @map("is_available")
+  lowStockThreshold Int       @default(10) @map("low_stock_threshold")
+  lastVerifiedAt    DateTime  @default(now()) @map("last_verified_at")
+  updatedById       Int?      @map("updated_by_id")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  pharmacy  Pharmacy           @relation(fields: [pharmacyId], references: [id], onDelete: Cascade)
+  medicine  Medicine           @relation(fields: [medicineId], references: [id], onDelete: Restrict)
+  updatedBy User?              @relation("InventoryUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  history   InventoryHistory[]
+
+  @@unique([pharmacyId, medicineId])
+  @@index([medicineId, isAvailable])
+  @@index([lastVerifiedAt])
+  @@map("pharmacy_inventory")
+}
+
+model InventoryHistory {
+  id               Int                 @id @default(autoincrement())
+  inventoryId      Int?                @map("inventory_id")
+  pharmacyId       Int                 @map("pharmacy_id")
+  medicineId       Int                 @map("medicine_id")
+  changeType       InventoryChangeType @map("change_type")
+  previousQuantity Int?                @map("previous_quantity")
+  newQuantity      Int                 @map("new_quantity")
+  previousPrice    Decimal?            @map("previous_price") @db.Decimal(10, 2)
+  newPrice         Decimal?            @map("new_price") @db.Decimal(10, 2)
+  note             String?             @db.VarChar(255)
+  changedById      Int?                @map("changed_by_id")
+  createdAt        DateTime            @default(now()) @map("created_at")
+
+  inventory PharmacyInventory? @relation(fields: [inventoryId], references: [id], onDelete: SetNull)
+  pharmacy  Pharmacy           @relation(fields: [pharmacyId], references: [id], onDelete: Cascade)
+  medicine  Medicine           @relation(fields: [medicineId], references: [id], onDelete: Cascade)
+  changedBy User?              @relation("InventoryChangedBy", fields: [changedById], references: [id], onDelete: SetNull)
+
+  @@index([inventoryId, createdAt])
+  @@index([pharmacyId, createdAt])
+  @@index([medicineId, createdAt])
+  @@map("inventory_history")
+}
+
+// ─────────────────────────────── Blood ───────────────────────────────
+
+model BloodInventory {
+  id             Int        @id @default(autoincrement())
+  bloodBankId    Int        @map("blood_bank_id")
+  bloodGroup     BloodGroup @map("blood_group")
+  units          Int        @default(0)
+  lastVerifiedAt DateTime   @default(now()) @map("last_verified_at")
+  updatedById    Int?       @map("updated_by_id")
+  createdAt      DateTime   @default(now()) @map("created_at")
+  updatedAt      DateTime   @updatedAt @map("updated_at")
+
+  bloodBank BloodBank               @relation(fields: [bloodBankId], references: [id], onDelete: Cascade)
+  updatedBy User?                   @relation("BloodUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  history   BloodInventoryHistory[]
+
+  @@unique([bloodBankId, bloodGroup])
+  @@index([bloodGroup, units])
+  @@map("blood_inventory")
+}
+
+model BloodInventoryHistory {
+  id               Int      @id @default(autoincrement())
+  bloodInventoryId Int      @map("blood_inventory_id")
+  previousUnits    Int      @map("previous_units")
+  newUnits         Int      @map("new_units")
+  note             String?  @db.VarChar(255)
+  changedById      Int?     @map("changed_by_id")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  bloodInventory BloodInventory @relation(fields: [bloodInventoryId], references: [id], onDelete: Cascade)
+  changedBy      User?          @relation("BloodChangedBy", fields: [changedById], references: [id], onDelete: SetNull)
+
+  @@index([bloodInventoryId, createdAt])
+  @@map("blood_inventory_history")
+}
+
+// ──────────────────────────── Hospital beds ──────────────────────────
+
+model BedCategory {
+  id          Int           @id @default(autoincrement())
+  name        String        @unique @db.VarChar(60)
+  description String?       @db.VarChar(255)
+  sortOrder   Int           @default(0) @map("sort_order")
+  createdAt   DateTime      @default(now()) @map("created_at")
+  updatedAt   DateTime      @updatedAt @map("updated_at")
+  beds        HospitalBed[]
+
+  @@map("bed_categories")
+}
+
+model HospitalBed {
+  id            Int      @id @default(autoincrement())
+  hospitalId    Int      @map("hospital_id")
+  categoryId    Int      @map("category_id")
+  totalBeds     Int      @map("total_beds")
+  occupiedBeds  Int      @map("occupied_beds")
+  availableBeds Int      @map("available_beds")
+  lastUpdatedAt DateTime @default(now()) @map("last_updated_at")
+  updatedById   Int?     @map("updated_by_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  hospital  Hospital             @relation(fields: [hospitalId], references: [id], onDelete: Cascade)
+  category  BedCategory          @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  updatedBy User?                @relation("BedUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  history   HospitalBedHistory[]
+
+  @@unique([hospitalId, categoryId])
+  @@index([categoryId, availableBeds])
+  @@map("hospital_beds")
+}
+
+model HospitalBedHistory {
+  id                Int      @id @default(autoincrement())
+  hospitalBedId     Int      @map("hospital_bed_id")
+  previousTotal     Int      @map("previous_total")
+  previousOccupied  Int      @map("previous_occupied")
+  previousAvailable Int      @map("previous_available")
+  newTotal          Int      @map("new_total")
+  newOccupied       Int      @map("new_occupied")
+  newAvailable      Int      @map("new_available")
+  note              String?  @db.VarChar(255)
+  changedById       Int?     @map("changed_by_id")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  hospitalBed HospitalBed @relation(fields: [hospitalBedId], references: [id], onDelete: Cascade)
+  changedBy   User?       @relation("BedChangedBy", fields: [changedById], references: [id], onDelete: SetNull)
+
+  @@index([hospitalBedId, createdAt])
+  @@map("hospital_bed_history")
+}
+
+// ─────────────────────── Search, demand & ML ─────────────────────────
+
+model MedicineSearchLog {
+  id           Int        @id @default(autoincrement())
+  userId       Int?       @map("user_id")
+  medicineId   Int?       @map("medicine_id")
+  query        String     @db.VarChar(160)
+  searchType   SearchType @default(STANDARD) @map("search_type")
+  resultsCount Int        @default(0) @map("results_count")
+  latitude     Float?
+  longitude    Float?
+  createdAt    DateTime   @default(now()) @map("created_at")
+
+  user     User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  medicine Medicine? @relation(fields: [medicineId], references: [id], onDelete: SetNull)
+
+  @@index([medicineId, createdAt])
+  @@index([userId, createdAt])
+  @@index([createdAt])
+  @@map("medicine_search_logs")
+}
+
+/// Daily demand/stock record per pharmacy+medicine. Feeds the shortage model.
+/// is_synthetic = true marks generated demonstration data (not real sales).
+model MedicineDemandHistory {
+  id              Int      @id @default(autoincrement())
+  pharmacyId      Int      @map("pharmacy_id")
+  medicineId      Int      @map("medicine_id")
+  date            DateTime @db.Date
+  openingStock    Int      @map("opening_stock")
+  unitsDemanded   Int      @map("units_demanded")
+  unitsSold       Int      @map("units_sold")
+  restockQuantity Int      @default(0) @map("restock_quantity")
+  closingStock    Int      @map("closing_stock")
+  searchCount     Int      @default(0) @map("search_count")
+  stockout        Boolean  @default(false)
+  isSynthetic     Boolean  @default(true) @map("is_synthetic")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  pharmacy Pharmacy @relation(fields: [pharmacyId], references: [id], onDelete: Cascade)
+  medicine Medicine @relation(fields: [medicineId], references: [id], onDelete: Cascade)
+
+  @@unique([pharmacyId, medicineId, date])
+  @@index([medicineId, date])
+  @@map("medicine_demand_history")
+}
+
+model ShortagePrediction {
+  id                  Int            @id @default(autoincrement())
+  medicineId          Int            @map("medicine_id")
+  pharmacyId          Int?           @map("pharmacy_id")
+  riskLevel           RiskLevel      @map("risk_level")
+  probability         Float
+  forecastWindowDays  Int            @map("forecast_window_days")
+  restockUrgency      RestockUrgency @map("restock_urgency")
+  contributingFactors Json           @map("contributing_factors")
+  inputFeatures       Json?          @map("input_features")
+  modelName           String         @map("model_name") @db.VarChar(60)
+  modelVersion        String         @map("model_version") @db.VarChar(40)
+  requestedById       Int?           @map("requested_by_id")
+  createdAt           DateTime       @default(now()) @map("created_at")
+
+  medicine    Medicine  @relation(fields: [medicineId], references: [id], onDelete: Cascade)
+  pharmacy    Pharmacy? @relation(fields: [pharmacyId], references: [id], onDelete: Cascade)
+  requestedBy User?     @relation(fields: [requestedById], references: [id], onDelete: SetNull)
+
+  @@index([medicineId, createdAt])
+  @@index([pharmacyId, createdAt])
+  @@index([riskLevel])
+  @@map("shortage_predictions")
+}
+
+// ─────────────────────── User features & logs ────────────────────────
+
+model Favorite {
+  id         Int      @id @default(autoincrement())
+  userId     Int      @map("user_id")
+  pharmacyId Int      @map("pharmacy_id")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pharmacy Pharmacy @relation(fields: [pharmacyId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, pharmacyId])
+  @@map("favorites")
+}
+
+model Notification {
+  id        Int              @id @default(autoincrement())
+  userId    Int              @map("user_id")
+  type      NotificationType
+  title     String           @db.VarChar(160)
+  message   String           @db.VarChar(500)
+  link      String?          @db.VarChar(255)
+  isRead    Boolean          @default(false) @map("is_read")
+  metadata  Json?
+  createdAt DateTime         @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id         Int      @id @default(autoincrement())
+  actorId    Int?     @map("actor_id")
+  action     String   @db.VarChar(80)
+  entityType String   @map("entity_type") @db.VarChar(60)
+  entityId   String?  @map("entity_id") @db.VarChar(64)
+  details    Json?
+  ipAddress  String?  @map("ip_address") @db.VarChar(64)
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt])
+  @@index([createdAt])
+  @@map("audit_logs")
+}

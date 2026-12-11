@@ -1,0 +1,120 @@
+{
+  "trainedAt": "2026-12-11T07:50:52+00:00",
+  "forecastWindowDays": 7,
+  "dataset": {
+    "rows": 22900,
+    "series": 229,
+    "trainRows": 16717,
+    "testRows": 4580,
+    "testFrom": "2026-11-07",
+    "positiveRateTrain": 0.1059,
+    "positiveRateTest": 0.0869,
+    "syntheticShare": 1.0
+  },
+  "randomForest": {
+    "rocAuc": 0.847,
+    "prAuc": 0.4424,
+    "precision": 0.3884,
+    "recall": 0.5377,
+    "f1": 0.451,
+    "brier": 0.097,
+    "threshold": 0.5,
+    "confusion": {
+      "tn": 3845,
+      "fp": 337,
+      "fn": 184,
+      "tp": 214
+    }
+  },
+  "baseline": {
+    "name": "Days-of-cover reorder rule",
+    "rocAuc": 0.8251,
+    "prAuc": 0.3704,
+    "precision": 0.1534,
+    "recall": 0.9271,
+    "f1": 0.2633,
+    "brier": 0.2808,
+    "threshold": 0.5,
+    "confusion": {
+      "tn": 2146,
+      "fp": 2036,
+      "fn": 29,
+      "tp": 369
+    }
+  },
+  "featureImportances": [
+    {
+      "feature": "stock_vs_threshold",
+      "importance": 0.2429
+    },
+    {
+      "feature": "days_of_cover",
+      "importance": 0.2117
+    },
+    {
+      "feature": "closing_stock",
+      "importance": 0.1506
+    },
+    {
+      "feature": "days_since_restock",
+      "importance": 0.0631
+    },
+    {
+      "feature": "demand_std_28",
+      "importance": 0.0527
+    },
+    {
+      "feature": "demand_mean_28",
+      "importance": 0.0506
+    },
+    {
+      "feature": "demand_mean_7",
+      "importance": 0.0343
+    },
+    {
+      "feature": "search_trend",
+      "importance": 0.0324
+    },
+    {
+      "feature": "fill_rate_28",
+      "importance": 0.0298
+    },
+    {
+      "feature": "demand_trend",
+      "importance": 0.0293
+    },
+    {
+      "feature": "stockout_days_28",
+      "importance": 0.0256
+    },
+    {
+      "feature": "search_sum_7",
+      "importance": 0.0221
+    },
+    {
+      "feature": "restocks_28",
+      "importance": 0.0173
+    },
+    {
+      "feature": "month",
+      "importance": 0.0149
+    },
+    {
+      "feature": "day_of_week",
+      "importance": 0.0091
+    },
+    {
+      "feature": "requires_prescription",
+      "importance": 0.0069
+    },
+    {
+      "feature": "is_rare",
+      "importance": 0.0068
+    }
+  ],
+  "riskThresholds": {
+    "medium": 0.35,
+    "high": 0.65
+  },
+  "modelVersion": "rf-202612110750"
+}

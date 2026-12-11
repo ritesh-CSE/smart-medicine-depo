@@ -1,0 +1,61 @@
+# Local / demo deployment of the full stack. See docs/deployment.md.
+# Secrets come from a .env file next to this one (copy .env.docker.example). Never commit real values.
+services:
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: smart_medicine_locator
+      MYSQL_USER: ${MYSQL_USER:?set MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?set MYSQL_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD}
+    volumes:
+      - db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      retries: 10
+
+  ml:
+    build: ./ml-service
+    environment:
+      MODEL_DIR: /app/models
+      CORS_ORIGINS: http://api:4000
+    volumes:
+      - ml-models:/app/models
+      - ml-data:/app/data
+
+  api:
+    build: ./backend
+    depends_on:
+      db:
+        condition: service_healthy
+      ml:
+        condition: service_started
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: 4000
+      DATABASE_URL: mysql://${MYSQL_USER}:${MYSQL_PASSWORD}@db:3306/smart_medicine_locator
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET (48+ random bytes)}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-1d}
+      CORS_ORIGINS: ${PUBLIC_WEB_ORIGIN:-http://localhost:8080}
+      ML_SERVICE_URL: http://ml:8000
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-false}
+    volumes:
+      - ml-data:/app/ml-data
+    ports:
+      - "4000:4000"
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_BASE_URL: ${PUBLIC_API_URL:-http://localhost:4000/api}
+    depends_on:
+      - api
+    ports:
+      - "8080:80"
+
+volumes:
+  db-data:
+  ml-models:
+  ml-data:
